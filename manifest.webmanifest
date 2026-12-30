@@ -1,0 +1,17 @@
+{
+  "name": "Reading Stars",
+  "short_name": "Reading Stars",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#fff4dc",
+  "theme_color": "#ff8a4c",
+  "description": "A family learn-to-read flashcard game.",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
