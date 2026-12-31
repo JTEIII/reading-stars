@@ -1,4 +1,4 @@
-import { SAVE_VERSION } from "./content.js";
+import { LEGACY_SAVE_VERSION, SAVE_VERSION } from "./content.js";
 
 export const LS_KEY = "reading-stars-save";
 export const IDB_NAME = "reading-stars";
@@ -25,7 +25,7 @@ export function emptyState() {
 
 export function isValidSave(data) {
   if (!data || typeof data !== "object") return false;
-  if (data.version !== SAVE_VERSION) return false;
+  if (data.version !== SAVE_VERSION && data.version !== LEGACY_SAVE_VERSION) return false;
   if (!data.profiles || typeof data.profiles !== "object" || Array.isArray(data.profiles)) return false;
   if (typeof data.updatedAt !== "number") return false;
   for (const profile of Object.values(data.profiles)) {
@@ -133,6 +133,18 @@ export async function requestPersist() {
   }
 }
 
+export function migrateSave(data) {
+  if (!isValidSave(data)) return null;
+  const next = structuredClone(data);
+  for (const profile of Object.values(next.profiles)) {
+    if (typeof profile.voiceAnswers !== "boolean") profile.voiceAnswers = true;
+    if (typeof profile.micExplained !== "boolean") profile.micExplained = false;
+    if (typeof profile.micDenied !== "boolean") profile.micDenied = false;
+  }
+  next.version = SAVE_VERSION;
+  return next;
+}
+
 export async function loadState() {
   const local = readLocal();
   const idb = await readIdb();
@@ -147,7 +159,7 @@ export async function loadState() {
     return { state: fresh, recovered: false, fresh: true };
   }
   candidates.sort((a, b) => b.updatedAt - a.updatedAt);
-  const chosen = candidates[0];
+  const chosen = migrateSave(candidates[0]);
   memorySave = chosen;
   // Heal the other store if it was missing or stale, without wiping a valid save.
   writeLocal(chosen);

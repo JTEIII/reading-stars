@@ -24,6 +24,8 @@ import {
   trickyCards,
 } from "./progress.js";
 import { isStorageBlocked, loadState, saveState } from "./storage.js";
+import { anyTranscriptMatches, cardPrompt, voiceSupportedFor } from "./match.js";
+import { listenOnce, recognitionSupported, stopListening } from "./voice.js";
 
 const root = document.getElementById("app");
 const banner = document.getElementById("storage-banner");
@@ -32,6 +34,7 @@ let state = null;
 let view = { name: "profiles" };
 let holdTimer = null;
 let recoveredNote = false;
+let voiceUi = { status: "idle", heard: "", explain: false };
 
 function uid() {
   return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -47,6 +50,8 @@ async function persist() {
 }
 
 function setView(next) {
+  stopListening();
+  voiceUi = { status: "idle", heard: "", explain: false };
   view = next;
   render();
 }
@@ -68,7 +73,7 @@ function pictureHtml(picture, cls = "pic") {
 }
 
 function footer() {
-  return `<footer class="footer">Reading Stars · v1.0</footer>`;
+  return `<footer class="footer">Reading Stars · v1.1</footer>`;
 }
 
 function topbar(profile, extra = "") {
@@ -182,7 +187,7 @@ function renderPlacement() {
     <section class="screen" data-testid="screen-placement">
       ${topbar(activeProfile())}
       <p class="kicker">Friendly check · ${step + 1} of ${plan.length}</p>
-      <h2>Can you read this?</h2>
+      <h2 data-testid="placement-prompt">${escapeHtml(cardPrompt(card))}</h2>
       <button class="flashcard" data-action="speak-card" data-speak="${escapeHtml(speakText(card))}">
         <span class="card-text">${escapeHtml(card.kind === "story" ? card.story.lines[0] : card.text)}</span>
         <span class="tap-hear">Tap to hear</span>
@@ -281,8 +286,9 @@ function renderPlay() {
 
 function instruction(activity, card) {
   const early = ["letter", "sound"].includes(card.kind) || levelIndex(activeProfile().currentLevelId) <= 6;
+  const prompt = cardPrompt(card);
   const map = {
-    grownup: { text: "Read the card out loud.", icon: "🗣️", speak: "Read the card out loud." },
+    grownup: { text: prompt, icon: card.kind === "letter" ? "🔤" : "🗣️", speak: prompt },
     "grownup-story": { text: "Read the story out loud.", icon: "📖", speak: "Read the story out loud." },
     "hear-pick": { text: "Listen, then tap the word.", icon: "👂", speak: "Listen, then tap the word." },
     "read-pick-picture": { text: "Read the word, then tap the picture.", icon: "🖼️", speak: "Read the word, then tap the picture." },
@@ -291,9 +297,53 @@ function instruction(activity, card) {
     "fill-blank": { text: "Tap the missing word.", icon: "✏️", speak: "Tap the missing word." },
     "story-question": { text: "Read the story, then answer.", icon: "📚", speak: "Read the story, then answer the question." },
   };
-  const info = map[activity] || map["hear-pick"];
+  let info = map[activity] || map["hear-pick"];
+  if (card.kind === "letter" && activity !== "grownup") {
+    info = { text: "What letter is this?", icon: "🔤", speak: "What letter is this?" };
+  } else if (card.kind === "sound" && activity !== "grownup") {
+    info = { text: "What sound does this letter make?", icon: "🔤", speak: "What sound does this letter make?" };
+  } else if (card.kind === "word" && activity === "hear-pick" && !String(card.text).includes(" ") && !/[.?!]/.test(card.text)) {
+    info = { text: "What word is this?", icon: "👂", speak: "What word is this?" };
+  }
   const grownup = activity === "grownup" || activity === "grownup-story";
-  return { ...info, early: early && !grownup };
+  const showText = grownup || card.kind === "letter" || card.kind === "sound" || info.text === "What word is this?";
+  return { ...info, early: early && !showText };
+}
+
+function voiceAllowed(profile, card) {
+  return Boolean(
+    profile &&
+      recognitionSupported() &&
+      profile.voiceAnswers !== false &&
+      !profile.micDenied &&
+      voiceSupportedFor(card)
+  );
+}
+
+function voicePanel(profile, card) {
+  if (!voiceAllowed(profile, card) && voiceUi.status === "idle" && !voiceUi.explain) return "";
+  if (voiceUi.explain) {
+    return `
+      <div class="voice-panel" data-testid="mic-explain">
+        <p>Tap OK, then say the answer. The phone may ask to use the microphone.</p>
+        <button class="primary" data-action="mic-explain-ok" data-testid="mic-explain-ok">OK</button>
+      </div>`;
+  }
+  if (voiceUi.status === "listening") {
+    return `<div class="voice-panel listening" data-testid="listening"><span class="mic-pulse">🎤</span><p>Listening…</p></div>`;
+  }
+  if (voiceUi.status === "right") {
+    return `<div class="voice-panel happy" data-testid="heard-right"><span>⭐</span><p>Heard it right!</p></div>`;
+  }
+  if (voiceUi.status === "retry") {
+    return `
+      <div class="voice-panel" data-testid="try-again-panel">
+        <p>I heard “${escapeHtml(voiceUi.heard || "something unclear")}”.</p>
+        <button class="secondary" data-action="voice-retry" data-testid="try-again">Try again</button>
+      </div>`;
+  }
+  if (!voiceAllowed(profile, card)) return "";
+  return `<button class="mic-btn" data-action="voice-start" data-testid="mic-button" aria-label="Say the answer">🎤 Say it</button>`;
 }
 
 function playBody(profile, session, item, card, level) {
@@ -321,6 +371,7 @@ function playBody(profile, session, item, card, level) {
         <button class="secondary" data-action="flip-card" data-testid="flip-card">Flip</button>
         <button class="secondary" data-action="speak-current" data-testid="hear-card">Hear</button>
       </div>
+      ${voicePanel(profile, card)}
       <div class="row">
         <button class="primary" data-action="mark" data-correct="1" data-testid="got-it">Got it</button>
         <button class="secondary" data-action="mark" data-correct="0" data-testid="not-yet">Not yet</button>
@@ -332,6 +383,7 @@ function playBody(profile, session, item, card, level) {
     return `
       ${head}
       <button class="hear-big" data-action="speak-current" data-testid="hear-card">🔊 Hear it</button>
+      ${voicePanel(profile, card)}
       <div class="choice-grid">
         ${choices
           .map(
@@ -349,6 +401,7 @@ function playBody(profile, session, item, card, level) {
       <button class="flashcard" data-action="speak-current" data-testid="solo-card">
         <span class="card-text" data-testid="card-text">${escapeHtml(card.kind === "sound" ? card.cue : card.text)}</span>
       </button>
+      ${voicePanel(profile, card)}
       <div class="choice-grid pics">
         ${choices
           .map(
@@ -526,6 +579,15 @@ function renderGrownup() {
               ).join("")}
             </select>
           </label>
+          ${
+            recognitionSupported()
+              ? `<label class="toggle-row">
+                  <input type="checkbox" data-action="toggle-voice" data-testid="voice-toggle" ${selected.voiceAnswers !== false && !selected.micDenied ? "checked" : ""} />
+                  Voice answers
+                </label>
+                <p class="voice-note">The browser may send what it hears to Apple or Google so it can turn speech into words.</p>`
+              : ""
+          }
           <button class="secondary" data-action="reset-profile" data-id="${selected.id}" data-testid="reset-profile">Reset progress</button>
           <button class="danger" data-action="delete-profile" data-id="${selected.id}" data-testid="delete-profile">Delete profile</button>
         </div>`
@@ -580,7 +642,7 @@ function render() {
   }
 
   const profile = activeProfile();
-  if (view.name === "play" && profile?.session && !profile.session.feedback) {
+  if (view.name === "play" && profile?.session && !profile.session.feedback && voiceUi.status === "idle" && !voiceUi.explain) {
     const item = currentQueueItem(profile);
     const found = findCard(item.cardId);
     const info = instruction(item.activity, found.card);
@@ -589,7 +651,9 @@ function render() {
     }
   }
   if (view.name === "placement") {
-    audio.speak("Can you read this?");
+    const plan = placementPlan();
+    const item = plan[view.step || 0];
+    audio.speak(cardPrompt(item.card));
   }
 }
 
@@ -636,7 +700,50 @@ function expectedAnswer(item, card) {
   return card.text;
 }
 
+async function beginListening() {
+  const profile = activeProfile();
+  const session = profile?.session;
+  if (!session || session.feedback) return;
+  const item = currentQueueItem(profile);
+  const card = findCard(item.cardId).card;
+  voiceUi = { status: "idle", heard: "", explain: false };
+  render();
+  await audio.speak(cardPrompt(card));
+  if (view.name !== "play" || activeProfile()?.session !== session || session.feedback) return;
+  voiceUi = { status: "listening", heard: "", explain: false };
+  render();
+  listenOnce({
+    onStart: () => {
+      voiceUi.status = "listening";
+    },
+    onResult: async (transcripts) => {
+      const heard = transcripts[0] || "";
+      if (anyTranscriptMatches(card, transcripts)) {
+        voiceUi = { status: "right", heard, explain: false };
+        render();
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        if (activeProfile()?.session === session && !session.feedback) await finishAnswer(true);
+      } else {
+        voiceUi = { status: "retry", heard, explain: false };
+        render();
+      }
+    },
+    onDenied: async () => {
+      profile.micDenied = true;
+      voiceUi = { status: "idle", heard: "", explain: false };
+      await persist();
+      render();
+    },
+    onUnclear: () => {
+      voiceUi = { status: "retry", heard: "", explain: false };
+      render();
+    },
+  });
+}
+
 async function finishAnswer(correct) {
+  stopListening();
+  voiceUi = { status: "idle", heard: "", explain: false };
   const profile = activeProfile();
   const session = profile.session;
   const item = session.queue[session.index];
@@ -698,6 +805,22 @@ async function nextCard() {
 async function onAction(action, el) {
   audio.unlockAudio();
   const profile = activeProfile();
+  if (action === "voice-start" || action === "voice-retry") {
+    if (!profile.micExplained) {
+      voiceUi = { status: "idle", heard: "", explain: true };
+      render();
+      return;
+    }
+    await beginListening();
+    return;
+  }
+  if (action === "mic-explain-ok") {
+    profile.micExplained = true;
+    await persist();
+    await beginListening();
+    return;
+  }
+  if (action === "toggle-voice") return;
   if (action === "home") {
     setView({ name: "profiles" });
     return;
@@ -924,6 +1047,15 @@ root.addEventListener("click", (event) => {
 });
 
 root.addEventListener("change", async (event) => {
+  const voiceToggle = event.target.closest("[data-action='toggle-voice']");
+  if (voiceToggle) {
+    const profile = state.profiles[view.profileId] || activeProfile();
+    profile.voiceAnswers = voiceToggle.checked;
+    if (voiceToggle.checked) profile.micDenied = false;
+    await persist();
+    render();
+    return;
+  }
   const el = event.target.closest("[data-action='change-level']");
   if (!el) return;
   const profile = state.profiles[view.profileId] || activeProfile();
@@ -985,8 +1117,13 @@ async function boot() {
 }
 
 let refreshing = false;
+let hadController = "serviceWorker" in navigator && Boolean(navigator.serviceWorker.controller);
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController) {
+      hadController = true;
+      return;
+    }
     if (refreshing) return;
     refreshing = true;
     window.location.reload();

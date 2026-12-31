@@ -1,4 +1,4 @@
-const VERSION = "reading-stars-v1.0.0";
+const VERSION = "reading-stars-v1.1.0";
 const ASSETS = [
   "./",
   "./index.html",
@@ -6,8 +6,10 @@ const ASSETS = [
   "./js/app.js",
   "./js/audio.js",
   "./js/content.js",
+  "./js/match.js",
   "./js/progress.js",
   "./js/storage.js",
+  "./js/voice.js",
   "./fonts/Andika-Regular.woff2",
   "./fonts/Andika-Bold.woff2",
   "./manifest.webmanifest",

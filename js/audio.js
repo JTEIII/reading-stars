@@ -59,20 +59,34 @@ function pickVoice() {
 }
 
 export function speak(text) {
-  if (muted || !text) return;
-  if (!speechAvailable()) return;
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(String(text));
-    utter.rate = 0.92;
-    utter.pitch = 1.05;
-    utter.lang = "en-US";
-    const voice = pickVoice();
-    if (voice) utter.voice = voice;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    /* playable without speech */
-  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    if (muted || !text || !speechAvailable()) {
+      finish();
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(String(text));
+      utter.rate = 0.92;
+      utter.pitch = 1.05;
+      utter.lang = "en-US";
+      const voice = pickVoice();
+      if (voice) utter.voice = voice;
+      utter.onend = finish;
+      utter.onerror = finish;
+      window.speechSynthesis.speak(utter);
+      const wait = Math.min(4000, 700 + String(text).length * 70);
+      setTimeout(finish, wait);
+    } catch {
+      finish();
+    }
+  });
 }
 
 function tone(freq, duration, type, gainValue, delay = 0) {
