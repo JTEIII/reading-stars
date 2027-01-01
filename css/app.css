@@ -352,6 +352,15 @@ input, select {
 }
 .toggle-row input { width: 28px; height: 28px; }
 .voice-note { font-size: 0.95rem; opacity: 0.8; }
+.voice-consent {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 16px;
+  background: #fff6ea;
+  text-align: left;
+}
+.voice-consent p { margin: 0 0 8px; }
+.voice-consent button { width: 100%; margin-top: 8px; }
 
 @keyframes pulse {
   50% { transform: scale(1.12); }

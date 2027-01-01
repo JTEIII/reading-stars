@@ -1,4 +1,4 @@
-import { LEGACY_SAVE_VERSION, SAVE_VERSION } from "./content.js";
+import { LEGACY_SAVE_VERSIONS, SAVE_VERSION } from "./content.js";
 
 export const LS_KEY = "reading-stars-save";
 export const IDB_NAME = "reading-stars";
@@ -25,7 +25,7 @@ export function emptyState() {
 
 export function isValidSave(data) {
   if (!data || typeof data !== "object") return false;
-  if (data.version !== SAVE_VERSION && data.version !== LEGACY_SAVE_VERSION) return false;
+  if (data.version !== SAVE_VERSION && !LEGACY_SAVE_VERSIONS.includes(data.version)) return false;
   if (!data.profiles || typeof data.profiles !== "object" || Array.isArray(data.profiles)) return false;
   if (typeof data.updatedAt !== "number") return false;
   for (const profile of Object.values(data.profiles)) {
@@ -136,8 +136,13 @@ export async function requestPersist() {
 export function migrateSave(data) {
   if (!isValidSave(data)) return null;
   const next = structuredClone(data);
+  const legacy = data.version !== SAVE_VERSION;
   for (const profile of Object.values(next.profiles)) {
-    if (typeof profile.voiceAnswers !== "boolean") profile.voiceAnswers = true;
+    if (legacy || typeof profile.voiceApproved !== "boolean") {
+      profile.voiceApproved = false;
+      profile.voiceAnswers = false;
+    }
+    if (!profile.voiceApproved) profile.voiceAnswers = false;
     if (typeof profile.micExplained !== "boolean") profile.micExplained = false;
     if (typeof profile.micDenied !== "boolean") profile.micDenied = false;
   }

@@ -24,7 +24,8 @@ export function newProfile({ id, name, avatar, startLevelId }) {
     recentTries: 0,
     session: null,
     placementDone: false,
-    voiceAnswers: true,
+    voiceAnswers: false,
+    voiceApproved: false,
     micExplained: false,
     micDenied: false,
   };

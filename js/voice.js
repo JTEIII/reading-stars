@@ -1,7 +1,14 @@
-const LISTEN_MS = 5000;
+const ANSWER_MS = 5000;
+const STOP_GRACE_MS = 900;
+const HARD_MS = 30000;
+
+function hardMs() {
+  const override = typeof window !== "undefined" ? Number(window.__RS_VOICE_HARD_MS) : NaN;
+  return Number.isFinite(override) && override > 0 ? override : HARD_MS;
+}
 
 let active = null;
-let stopTimer = null;
+let timers = [];
 
 export function recognitionSupported() {
   return typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -11,25 +18,34 @@ function RecognitionCtor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition;
 }
 
+function clearTimers() {
+  for (const id of timers) clearTimeout(id);
+  timers = [];
+}
+
+function later(fn, ms) {
+  const id = setTimeout(fn, ms);
+  timers.push(id);
+  return id;
+}
+
 export function stopListening() {
-  if (stopTimer) {
-    clearTimeout(stopTimer);
-    stopTimer = null;
-  }
-  if (active) {
+  clearTimers();
+  if (!active) return;
+  const recognition = active;
+  active = null;
+  recognition.onresult = null;
+  recognition.onerror = null;
+  recognition.onend = null;
+  recognition.onstart = null;
+  try {
+    recognition.abort();
+  } catch {
     try {
-      active.onresult = null;
-      active.onerror = null;
-      active.onend = null;
-      active.abort();
+      recognition.stop();
     } catch {
-      try {
-        active.stop();
-      } catch {
-        /* ignore */
-      }
+      /* ignore */
     }
-    active = null;
   }
 }
 
@@ -48,10 +64,10 @@ export function collectTranscripts(event) {
   return out;
 }
 
-export function listenOnce({ onStart, onResult, onDenied, onUnclear }) {
+export function listenOnce({ isCurrent, onStart, onResult, onDenied, onProblem }) {
   stopListening();
   if (!recognitionSupported()) {
-    onUnclear?.([]);
+    onProblem?.("unsupported");
     return;
   }
   const recognition = new (RecognitionCtor())();
@@ -59,49 +75,81 @@ export function listenOnce({ onStart, onResult, onDenied, onUnclear }) {
   recognition.interimResults = false;
   recognition.continuous = false;
   recognition.maxAlternatives = 5;
+  if ("processLocally" in recognition) {
+    try {
+      recognition.processLocally = true;
+    } catch {
+      /* optional */
+    }
+  }
   active = recognition;
   let finished = false;
+  let answerTimer = null;
 
   const finish = (fn, value) => {
     if (finished) return;
     finished = true;
-    if (stopTimer) {
-      clearTimeout(stopTimer);
-      stopTimer = null;
+    clearTimers();
+    if (active === recognition) active = null;
+    recognition.onresult = null;
+    recognition.onerror = null;
+    recognition.onend = null;
+    recognition.onstart = null;
+    try {
+      recognition.abort();
+    } catch {
+      /* ignore */
     }
-    active = null;
+    if (!isCurrent()) return;
     fn?.(value);
   };
 
-  recognition.onstart = () => onStart?.();
-  recognition.onresult = (event) => {
-    const transcripts = collectTranscripts(event);
-    finish(onResult, transcripts);
+  const forceEnd = (reason) => {
+    try {
+      recognition.abort();
+    } catch {
+      /* ignore */
+    }
+    finish(onProblem, reason);
   };
+
+  recognition.onstart = () => {
+    if (!isCurrent() || finished) return;
+    onStart?.();
+    answerTimer = later(() => {
+      try {
+        recognition.stop();
+      } catch {
+        forceEnd("timeout");
+        return;
+      }
+      later(() => forceEnd("timeout"), STOP_GRACE_MS);
+    }, ANSWER_MS);
+  };
+
+  recognition.onresult = (event) => {
+    finish(onResult, collectTranscripts(event));
+  };
+
   recognition.onerror = (event) => {
-    const error = event?.error || "";
+    const error = event?.error || "unknown";
     if (error === "not-allowed" || error === "service-not-allowed") {
       finish(onDenied, error);
       return;
     }
-    finish(onUnclear, []);
+    finish(onProblem, error);
   };
+
   recognition.onend = () => {
-    if (!finished) finish(onUnclear, []);
+    if (!finished) finish(onProblem, "no-speech");
   };
 
   try {
     recognition.start();
   } catch {
-    finish(onUnclear, []);
+    finish(onProblem, "start-failed");
     return;
   }
 
-  stopTimer = setTimeout(() => {
-    try {
-      recognition.stop();
-    } catch {
-      finish(onUnclear, []);
-    }
-  }, LISTEN_MS);
+  later(() => forceEnd("timeout"), hardMs());
 }

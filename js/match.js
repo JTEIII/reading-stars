@@ -90,15 +90,23 @@ const HOMOPHONES = {
 export function normalizeSpeech(text) {
   return String(text || "")
     .toLowerCase()
+    .replace(/[’‘`]/g, "'")
     .replace(/[^a-z0-9'\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
 function stripLeadIn(text) {
-  return text
-    .replace(/^(the letter|letter|the word|word|it's|its|it is)\s+/, "")
-    .trim();
+  let next = text;
+  for (let i = 0; i < 4; i += 1) {
+    const stripped = next
+      .replace(/^(um+|uh+|er+|ah+)\s+/, "")
+      .replace(/^(it's|its|it is|this is|that is|that's|the letter|letter|the word|word)\s+/, "")
+      .trim();
+    if (stripped === next) break;
+    next = stripped;
+  }
+  return next;
 }
 
 export function letterForms(letter) {
