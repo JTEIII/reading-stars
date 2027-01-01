@@ -136,9 +136,9 @@ export async function requestPersist() {
 export function migrateSave(data) {
   if (!isValidSave(data)) return null;
   const next = structuredClone(data);
-  const legacy = data.version !== SAVE_VERSION;
+  const wipeVoice = data.version === 1 || data.version === 2;
   for (const profile of Object.values(next.profiles)) {
-    if (legacy || typeof profile.voiceApproved !== "boolean") {
+    if (wipeVoice || typeof profile.voiceApproved !== "boolean") {
       profile.voiceApproved = false;
       profile.voiceAnswers = false;
     }

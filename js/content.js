@@ -1,8 +1,8 @@
-/** Reading Stars v1.2 curriculum. Original family content. */
+/** Reading Stars v1.3 curriculum. Original family content. */
 
-export const APP_VERSION = "1.2";
-export const SAVE_VERSION = 3;
-export const LEGACY_SAVE_VERSIONS = [1, 2];
+export const APP_VERSION = "1.3";
+export const SAVE_VERSION = 4;
+export const LEGACY_SAVE_VERSIONS = [1, 2, 3];
 
 export const AVATARS = ["🦊", "🐻", "🐰", "🐼", "🦁", "🐸", "🦄", "🐧", "🐨", "🐯", "🦉", "🐙"];
 

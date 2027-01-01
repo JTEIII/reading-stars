@@ -132,6 +132,56 @@ function wordForms(word) {
   return new Set([key, ...extra.map(normalizeSpeech)]);
 }
 
+const FILLER_WORDS = new Set(["um", "uh", "er", "ah", "hmm", "mm"]);
+const SHORT_WORDS = new Set([
+  "a", "i", "the", "to", "of", "in", "on", "at", "is", "am", "an", "and", "my", "me",
+  "we", "he", "she", "it", "be", "do", "go", "up", "no", "so", "or", "as", "by",
+]);
+
+function speechTokens(text) {
+  return stripLeadIn(normalizeSpeech(text))
+    .split(" ")
+    .map((word) => word.trim())
+    .filter((word) => word && !FILLER_WORDS.has(word));
+}
+
+function wordsMatch(expected, heard) {
+  return wordForms(expected).has(heard);
+}
+
+function phraseAligns(targetWords, heardWords, skipsLeft) {
+  let i = 0;
+  let j = 0;
+  let skips = skipsLeft;
+  while (i < targetWords.length && j < heardWords.length) {
+    if (wordsMatch(targetWords[i], heardWords[j])) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    if (skips > 0 && SHORT_WORDS.has(targetWords[i])) {
+      skips -= 1;
+      i += 1;
+      continue;
+    }
+    return false;
+  }
+  while (i < targetWords.length && skips > 0 && SHORT_WORDS.has(targetWords[i])) {
+    skips -= 1;
+    i += 1;
+  }
+  return i === targetWords.length && j === heardWords.length;
+}
+
+function matchesPhrase(cardText, transcript) {
+  const targetWords = speechTokens(cardText);
+  const heardWords = speechTokens(transcript);
+  if (targetWords.length < 2 || heardWords.length === 0) return false;
+  if (heardWords.length < targetWords.length - 1) return false;
+  if (heardWords.length > targetWords.length) return false;
+  return phraseAligns(targetWords, heardWords, 1);
+}
+
 export function matchesWord(cardText, transcript) {
   const target = normalizeSpeech(cardText);
   const heard = normalizeSpeech(transcript);
@@ -140,6 +190,7 @@ export function matchesWord(cardText, transcript) {
   if (!target.includes(" ")) {
     return wordForms(target).has(heard) || wordForms(target).has(stripLeadIn(heard));
   }
+  if (matchesPhrase(cardText, transcript)) return true;
   const targetWords = target.split(" ");
   const heardWords = heard.split(" ");
   if (heardWords.length !== targetWords.length) return false;

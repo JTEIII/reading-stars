@@ -25,7 +25,14 @@ import {
 } from "./progress.js";
 import { isStorageBlocked, loadState, saveState } from "./storage.js";
 import { anyTranscriptMatches, cardPrompt, voiceSupportedFor } from "./match.js";
-import { listenOnce, recognitionSupported, stopListening } from "./voice.js";
+import {
+  installOnDeviceEnglish,
+  listenOnce,
+  onDeviceState,
+  recognitionSupported,
+  refreshOnDeviceSupport,
+  stopListening,
+} from "./voice.js";
 
 const root = document.getElementById("app");
 const banner = document.getElementById("storage-banner");
@@ -37,6 +44,8 @@ let recoveredNote = false;
 let voiceUi = { status: "idle", heard: "", message: "", misses: 0 };
 let voiceToken = 0;
 let happyTimer = null;
+let autoSpokenKey = "";
+let placementSpokenStep = -1;
 
 function uid() {
   return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -65,8 +74,17 @@ function cancelVoice() {
 function setView(next) {
   cancelVoice();
   voiceUi.misses = 0;
+  autoSpokenKey = "";
+  placementSpokenStep = -1;
   view = next;
   render();
+}
+
+function playSpeakKey(profile) {
+  const session = profile?.session;
+  const item = session ? currentQueueItem(profile) : null;
+  if (!session || !item || session.feedback) return "";
+  return `${session.id || session.number}:${session.index}:${item.cardId}`;
 }
 
 function escapeHtml(value) {
@@ -86,7 +104,7 @@ function pictureHtml(picture, cls = "pic") {
 }
 
 function footer() {
-  return `<footer class="footer">Reading Stars · v1.2</footer>`;
+  return `<footer class="footer">Reading Stars · v1.3</footer>`;
 }
 
 function topbar(profile, extra = "") {
@@ -602,12 +620,19 @@ function renderGrownup() {
           ${
             recognitionSupported()
               ? `<div class="voice-consent" data-testid="voice-consent">
-                  <p>Voice answers are off until a grown-up turns them on for this child.</p>
-                  <p class="voice-note">The browser's speech recognition may send what it hears to Apple or Google so it can turn speech into words. Nothing listens until you approve this.</p>
                   ${
                     selected.voiceApproved && selected.voiceAnswers && !selected.micDenied
-                      ? `<button class="secondary" data-action="voice-off" data-testid="voice-off">Turn off voice answers</button>`
-                      : `<button class="primary" data-action="voice-approve" data-testid="voice-approve">Approve and turn on voice answers</button>`
+                      ? `<p data-testid="voice-on-status">Voice answers are on for ${escapeHtml(selected.name)}</p>
+                         <button class="secondary" data-action="voice-off" data-testid="voice-off">Turn off voice answers</button>`
+                      : `<p>Voice answers are off until a grown-up turns them on for this child.</p>
+                         <p class="voice-note">The browser's speech recognition may send what it hears to Apple or Google so it can turn speech into words. Nothing listens until you approve this.</p>
+                         <button class="primary" data-action="voice-approve" data-testid="voice-approve">Approve and turn on voice answers</button>`
+                  }
+                  ${
+                    onDeviceState().status === "downloadable" || onDeviceState().status === "downloading"
+                      ? `<p class="voice-note">English speech can also be downloaded so listening stays on this device. Voice answers still work without that download.</p>
+                         <button class="secondary" data-action="install-speech" data-testid="install-speech">Download English speech</button>`
+                      : ""
                   }
                   ${selected.micDenied ? `<p class="voice-note" data-testid="mic-denied-note">The microphone was blocked. Taps still work. Allow the microphone in the browser settings, then approve voice answers again.</p>` : ""}
                 </div>`
@@ -668,17 +693,24 @@ function render() {
 
   const profile = activeProfile();
   if (view.name === "play" && profile?.session && !profile.session.feedback && voiceUi.status === "idle") {
-    const item = currentQueueItem(profile);
-    const found = findCard(item.cardId);
-    const info = instruction(item.activity, found.card);
-    if (info.speakAloud) {
-      audio.speak(item.activity === "hear-pick" ? speakText(found.card) : info.speak);
+    const key = playSpeakKey(profile);
+    if (key && key !== autoSpokenKey) {
+      autoSpokenKey = key;
+      const item = currentQueueItem(profile);
+      const found = findCard(item.cardId);
+      const info = instruction(item.activity, found.card);
+      if (info.speakAloud) {
+        audio.speak(item.activity === "hear-pick" ? speakText(found.card) : info.speak);
+      }
     }
   }
   if (view.name === "placement") {
-    const plan = placementPlan();
-    const item = plan[view.step || 0];
-    audio.speak(placementPrompt(item.card));
+    const step = view.step || 0;
+    if (step !== placementSpokenStep) {
+      placementSpokenStep = step;
+      const plan = placementPlan();
+      audio.speak(placementPrompt(plan[step].card));
+    }
   }
 }
 
@@ -866,6 +898,12 @@ async function onAction(action, el) {
     target.voiceAnswers = true;
     target.micDenied = false;
     await persist();
+    await refreshOnDeviceSupport();
+    render();
+    return;
+  }
+  if (action === "install-speech") {
+    await installOnDeviceEnglish();
     render();
     return;
   }
@@ -1158,6 +1196,9 @@ async function boot() {
   audio.setMuted(state.settings.muted);
   banner.hidden = !isStorageBlocked();
   render();
+  refreshOnDeviceSupport().then(() => {
+    if (view.name === "grownup") render();
+  });
   if ("serviceWorker" in navigator) {
     try {
       const reg = await navigator.serviceWorker.register("./sw.js");

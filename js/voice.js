@@ -1,14 +1,18 @@
 const ANSWER_MS = 5000;
 const STOP_GRACE_MS = 900;
-const HARD_MS = 30000;
+const START_WAIT_MS = 6000;
+const LANG = "en-US";
 
-function hardMs() {
+function startWaitMs() {
   const override = typeof window !== "undefined" ? Number(window.__RS_VOICE_HARD_MS) : NaN;
-  return Number.isFinite(override) && override > 0 ? override : HARD_MS;
+  return Number.isFinite(override) && override > 0 ? override : START_WAIT_MS;
 }
 
 let active = null;
 let timers = [];
+let onDeviceStatus = "unknown";
+let onDeviceReady = false;
+let refreshPromise = null;
 
 export function recognitionSupported() {
   return typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -16,6 +20,57 @@ export function recognitionSupported() {
 
 function RecognitionCtor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition;
+}
+
+export function onDeviceState() {
+  return { status: onDeviceStatus, ready: onDeviceReady };
+}
+
+export function refreshOnDeviceSupport() {
+  if (!recognitionSupported()) {
+    onDeviceStatus = "unavailable";
+    onDeviceReady = false;
+    return Promise.resolve(onDeviceStatus);
+  }
+  const Ctor = RecognitionCtor();
+  if (!Ctor || typeof Ctor.available !== "function") {
+    onDeviceStatus = "unsupported";
+    onDeviceReady = false;
+    return Promise.resolve(onDeviceStatus);
+  }
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = Promise.resolve()
+    .then(() => Ctor.available({ langs: [LANG], processLocally: true }))
+    .then((status) => {
+      onDeviceStatus = String(status || "unavailable");
+      onDeviceReady = onDeviceStatus === "available";
+      return onDeviceStatus;
+    })
+    .catch(() => {
+      onDeviceStatus = "unavailable";
+      onDeviceReady = false;
+      return onDeviceStatus;
+    })
+    .finally(() => {
+      refreshPromise = null;
+      if (typeof document !== "undefined") {
+        document.documentElement.dataset.speechLocal = onDeviceStatus;
+      }
+    });
+  return refreshPromise;
+}
+
+export async function installOnDeviceEnglish() {
+  const Ctor = RecognitionCtor();
+  if (!Ctor || typeof Ctor.install !== "function") return false;
+  try {
+    const ok = await Ctor.install({ langs: [LANG], processLocally: true });
+    await refreshOnDeviceSupport();
+    return Boolean(ok) && onDeviceReady;
+  } catch {
+    await refreshOnDeviceSupport();
+    return false;
+  }
 }
 
 function clearTimers() {
@@ -64,6 +119,16 @@ export function collectTranscripts(event) {
   return out;
 }
 
+function applyLocalChoice(recognition) {
+  if (!("processLocally" in recognition)) return false;
+  try {
+    recognition.processLocally = Boolean(onDeviceReady);
+    return recognition.processLocally === true;
+  } catch {
+    return false;
+  }
+}
+
 export function listenOnce({ isCurrent, onStart, onResult, onDenied, onProblem }) {
   stopListening();
   if (!recognitionSupported()) {
@@ -71,20 +136,14 @@ export function listenOnce({ isCurrent, onStart, onResult, onDenied, onProblem }
     return;
   }
   const recognition = new (RecognitionCtor())();
-  recognition.lang = "en-US";
+  recognition.lang = LANG;
   recognition.interimResults = false;
   recognition.continuous = false;
   recognition.maxAlternatives = 5;
-  if ("processLocally" in recognition) {
-    try {
-      recognition.processLocally = true;
-    } catch {
-      /* optional */
-    }
-  }
+  const usedLocal = applyLocalChoice(recognition);
   active = recognition;
   let finished = false;
-  let answerTimer = null;
+  let started = false;
 
   const finish = (fn, value) => {
     if (finished) return;
@@ -115,8 +174,9 @@ export function listenOnce({ isCurrent, onStart, onResult, onDenied, onProblem }
 
   recognition.onstart = () => {
     if (!isCurrent() || finished) return;
+    started = true;
     onStart?.();
-    answerTimer = later(() => {
+    later(() => {
       try {
         recognition.stop();
       } catch {
@@ -133,7 +193,15 @@ export function listenOnce({ isCurrent, onStart, onResult, onDenied, onProblem }
 
   recognition.onerror = (event) => {
     const error = event?.error || "unknown";
-    if (error === "not-allowed" || error === "service-not-allowed") {
+    if (error === "not-allowed") {
+      finish(onDenied, error);
+      return;
+    }
+    if (error === "service-not-allowed" && usedLocal) {
+      finish(onProblem, "language-not-supported");
+      return;
+    }
+    if (error === "service-not-allowed") {
       finish(onDenied, error);
       return;
     }
@@ -141,7 +209,7 @@ export function listenOnce({ isCurrent, onStart, onResult, onDenied, onProblem }
   };
 
   recognition.onend = () => {
-    if (!finished) finish(onProblem, "no-speech");
+    if (!finished) finish(onProblem, started ? "no-speech" : "timeout");
   };
 
   try {
@@ -151,5 +219,7 @@ export function listenOnce({ isCurrent, onStart, onResult, onDenied, onProblem }
     return;
   }
 
-  later(() => forceEnd("timeout"), hardMs());
+  later(() => {
+    if (!started) forceEnd("timeout");
+  }, startWaitMs());
 }
